@@ -302,51 +302,11 @@ def _subresources_of_draft3(contents: ObjectSchema) -> Iterable[ObjectSchema]:
                     yield item
 
 
-_DRAFT3_IN_VALUE = frozenset({"additionalItems", "additionalProperties"})
-_DRAFT3_IN_VALUE_OR_ARRAY = frozenset({"extends", "items"})
-_DRAFT3_IN_CHILD = frozenset(
-    {
-        "dependencies",
-        "disallow",
-        "patternProperties",
-        "properties",
-        "type",
-    },
-)
-
-
-def _maybe_in_subresource_draft3(
-    segments: Sequence[int | str],
-    resolver: _Resolver[Any],
-    subresource: Resource[Any],
-) -> _Resolver[Any]:
-    if not isinstance(subresource.contents, Mapping):
-        return resolver
-
-    index = 0
-    while index < len(segments):
-        segment = segments[index]
-        if segment in _DRAFT3_IN_VALUE:
-            index += 1
-        elif segment in _DRAFT3_IN_VALUE_OR_ARRAY:
-            if index + 1 < len(segments) and isinstance(
-                segments[index + 1],
-                int,
-            ):
-                index += 2
-            else:
-                index += 1
-        elif segment in _DRAFT3_IN_CHILD and index + 1 < len(segments):
-            index += 2
-        else:
-            return resolver
-    return resolver.in_subresource(subresource)
-
-
 def _maybe_in_subresource(
     in_value: Set[str] = frozenset(),
     in_subvalues: Set[str] = frozenset(),
     in_subarray: Set[str] = frozenset(),
+    in_value_or_array: Set[str] = frozenset(),
 ):
     in_child = in_subvalues | in_subarray
 
@@ -355,67 +315,21 @@ def _maybe_in_subresource(
         resolver: _Resolver[Any],
         subresource: Resource[Any],
     ) -> _Resolver[Any]:
-        _segments = iter(segments)
-        for segment in _segments:
-            if segment not in in_value and (
-                segment not in in_child or next(_segments, None) is None
-            ):
-                return resolver
-        return resolver.in_subresource(subresource)
+        if not isinstance(subresource.contents, Mapping):
+            return resolver
 
-    return maybe_in_subresource
-
-
-def _maybe_in_subresource_crazy_items(
-    in_value: Set[str] = frozenset(),
-    in_subvalues: Set[str] = frozenset(),
-    in_subarray: Set[str] = frozenset(),
-):
-    in_child = in_subvalues | in_subarray
-
-    def maybe_in_subresource(
-        segments: Sequence[int | str],
-        resolver: _Resolver[Any],
-        subresource: Resource[Any],
-    ) -> _Resolver[Any]:
-        _segments = iter(segments)
-        for segment in _segments:
-            if segment == "items" and isinstance(
-                subresource.contents,
-                Mapping,
-            ):
-                return resolver.in_subresource(subresource)
-            if segment not in in_value and (
-                segment not in in_child or next(_segments, None) is None
-            ):
-                return resolver
-        return resolver.in_subresource(subresource)
-
-    return maybe_in_subresource
-
-
-def _maybe_in_subresource_crazy_items_dependencies(
-    in_value: Set[str] = frozenset(),
-    in_subvalues: Set[str] = frozenset(),
-    in_subarray: Set[str] = frozenset(),
-):
-    in_child = in_subvalues | in_subarray
-
-    def maybe_in_subresource(
-        segments: Sequence[int | str],
-        resolver: _Resolver[Any],
-        subresource: Resource[Any],
-    ) -> _Resolver[Any]:
-        _segments = iter(segments)
-        for segment in _segments:
-            if segment in {"items", "dependencies"} and isinstance(
-                subresource.contents,
-                Mapping,
-            ):
-                return resolver.in_subresource(subresource)
-            if segment not in in_value and (
-                segment not in in_child or next(_segments, None) is None
-            ):
+        index = 0
+        while index < len(segments):
+            segment = segments[index]
+            if segment in in_value:
+                index += 1
+            elif segment in in_value_or_array:
+                index += 1
+                if index < len(segments) and isinstance(segments[index], int):
+                    index += 1
+            elif segment in in_child and index + 1 < len(segments):
+                index += 2
+            else:
                 return resolver
         return resolver.in_subresource(subresource)
 
@@ -502,7 +416,7 @@ DRAFT201909 = Specification(
         },
     ),
     anchors_in=_anchor_2019,
-    maybe_in_subresource=_maybe_in_subresource_crazy_items(
+    maybe_in_subresource=_maybe_in_subresource(
         in_value={
             "additionalItems",
             "additionalProperties",
@@ -524,6 +438,7 @@ DRAFT201909 = Specification(
             "patternProperties",
             "properties",
         },
+        in_value_or_array={"items"},
     ),
 )
 #: JSON Schema draft 7
@@ -545,7 +460,7 @@ DRAFT7 = Specification(
         in_subvalues={"definitions", "patternProperties", "properties"},
     ),
     anchors_in=_legacy_anchor_in_dollar_id,
-    maybe_in_subresource=_maybe_in_subresource_crazy_items_dependencies(
+    maybe_in_subresource=_maybe_in_subresource(
         in_value={
             "additionalItems",
             "additionalProperties",
@@ -557,7 +472,13 @@ DRAFT7 = Specification(
             "then",
         },
         in_subarray={"allOf", "anyOf", "oneOf"},
-        in_subvalues={"definitions", "patternProperties", "properties"},
+        in_subvalues={
+            "definitions",
+            "dependencies",
+            "patternProperties",
+            "properties",
+        },
+        in_value_or_array={"items"},
     ),
 )
 #: JSON Schema draft 6
@@ -576,7 +497,7 @@ DRAFT6 = Specification(
         in_subvalues={"definitions", "patternProperties", "properties"},
     ),
     anchors_in=_legacy_anchor_in_dollar_id,
-    maybe_in_subresource=_maybe_in_subresource_crazy_items_dependencies(
+    maybe_in_subresource=_maybe_in_subresource(
         in_value={
             "additionalItems",
             "additionalProperties",
@@ -585,7 +506,13 @@ DRAFT6 = Specification(
             "propertyNames",
         },
         in_subarray={"allOf", "anyOf", "oneOf"},
-        in_subvalues={"definitions", "patternProperties", "properties"},
+        in_subvalues={
+            "definitions",
+            "dependencies",
+            "patternProperties",
+            "properties",
+        },
+        in_value_or_array={"items"},
     ),
 )
 #: JSON Schema draft 4
@@ -598,10 +525,16 @@ DRAFT4 = Specification(
         in_subvalues={"definitions", "patternProperties", "properties"},
     ),
     anchors_in=_legacy_anchor_in_id,
-    maybe_in_subresource=_maybe_in_subresource_crazy_items_dependencies(
+    maybe_in_subresource=_maybe_in_subresource(
         in_value={"additionalItems", "additionalProperties", "not"},
         in_subarray={"allOf", "anyOf", "oneOf"},
-        in_subvalues={"definitions", "patternProperties", "properties"},
+        in_subvalues={
+            "definitions",
+            "dependencies",
+            "patternProperties",
+            "properties",
+        },
+        in_value_or_array={"items"},
     ),
 )
 #: JSON Schema draft 3
@@ -610,7 +543,12 @@ DRAFT3 = Specification(
     id_of=_legacy_id,
     subresources_of=_subresources_of_draft3,
     anchors_in=_legacy_anchor_in_id,
-    maybe_in_subresource=_maybe_in_subresource_draft3,
+    maybe_in_subresource=_maybe_in_subresource(
+        in_value={"additionalItems", "additionalProperties"},
+        in_subarray={"disallow", "type"},
+        in_subvalues={"dependencies", "patternProperties", "properties"},
+        in_value_or_array={"extends", "items"},
+    ),
 )
 
 
