@@ -31,7 +31,10 @@ DIALECT_IDS = json.loads(SUITE.joinpath("specifications.json").read_text())
 @pytest.mark.parametrize(
     "test_path",
     [
-        pytest.param(each, id=f"{each.parent.name}-{each.stem}")
+        pytest.param(
+            each,
+            id="-".join(each.relative_to(SUITE).with_suffix("").parts),
+        )
         for each in SUITE.glob("*/**/*.json")
     ],
 )
@@ -39,7 +42,6 @@ def test_referencing_suite(test_path, subtests):
     dialect_id = DIALECT_IDS[test_path.relative_to(SUITE).parts[0]]
     specification = referencing.jsonschema.specification_with(dialect_id)
     loaded = json.loads(test_path.read_text())
-    registry = loaded["registry"]
     registry = Registry().with_resources(
         (uri, specification.create_resource(contents))
         for uri, contents in loaded["registry"].items()
@@ -50,17 +52,18 @@ def test_referencing_suite(test_path, subtests):
                 pytest.xfail("APIs need to change for proper URL support.")
 
             resolver = registry.resolver(base_uri=test.get("base_uri", ""))
+            _check(resolver, test, subtests, root_test=test)
 
-            if test.get("error"):
-                with pytest.raises(Unresolvable):
-                    resolver.lookup(test["ref"])
-            else:
-                resolved = resolver.lookup(test["ref"])
-                assert resolved.contents == test["target"]
 
-                then = test.get("then")
-                while then:  # pragma: no cover
-                    with subtests.test(test=test, then=then):
-                        resolved = resolved.resolver.lookup(then["ref"])
-                        assert resolved.contents == then["target"]
-                    then = then.get("then")
+def _check(resolver, step, subtests, root_test):
+    if step.get("error"):
+        with pytest.raises(Unresolvable):
+            resolver.lookup(step["ref"])
+    else:
+        resolved = resolver.lookup(step["ref"])
+        assert resolved.contents == step["target"]
+
+        then = step.get("then")
+        if then is not None:
+            with subtests.test(test=root_test, then=then):
+                _check(resolved.resolver, then, subtests, root_test=root_test)
