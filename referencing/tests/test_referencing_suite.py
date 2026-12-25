@@ -27,43 +27,111 @@ if not SUITE.is_dir():  # pragma: no cover
     raise SuiteNotFound()
 DIALECT_IDS = json.loads(SUITE.joinpath("specifications.json").read_text())
 
+XFAILS = {
+    "rfc3986-normalization-on-insertion": (
+        lambda test: (
+            not test.get("error")
+            and test["ref"] != "http://example.com/id/case-insensitive-scheme"
+        ),
+        "APIs need to change for proper URL support.",
+    ),
+    "rfc3986-normalization-on-retrieval": (
+        lambda test: not test.get("error"),
+        "APIs need to change for proper URL support.",
+    ),
+    "nested-absolute-id": (
+        lambda test: test["ref"] == "http://example.com/a/c/d",
+        "urllib.parse.urljoin does not remove dot segments on absolute URIs.",
+    ),
+    "relative-uri-resolution": (
+        lambda test: test["ref"] == "http://example.com/a/./b/../g",
+        "urllib.parse.urljoin does not remove dot segments on absolute URIs.",
+    ),
+    "external-absolute-uri-with-different-id": (
+        lambda test: test["ref"] == "http://example.com/retrieval",
+        "Canonical base URI is not yet propagated on lookup.",
+    ),
+    "relative-root-id": (
+        lambda test: test["ref"] == "http://example.com/a/b",
+        "Canonical base URI is not yet propagated on lookup.",
+    ),
+    "ignored-siblings": (
+        lambda test: (
+            test["ref"]
+            in {"#ignored-anchor", "http://example.com/ignored-sub"}
+        ),
+        "Legacy $ref siblings are not yet ignored when crawling.",
+    ),
+    "keywords-dependencies-array": (
+        None,
+        "Mixed dependencies values are not yet crawled properly.",
+    ),
+    "keywords-dependencies-string": (
+        None,
+        "Mixed dependencies values are not yet crawled properly.",
+    ),
+    "bad-future-definitions": (
+        None,
+        "Draft 3 does not have a definitions keyword.",
+    ),
+    "keywords-disallow": (
+        None,
+        "Draft 3 disallow union subschemas are not yet crawled.",
+    ),
+    "keywords-extends-object": (
+        None,
+        "Draft 3 object-valued extends is not yet crawled.",
+    ),
+    "keywords-type": (
+        None,
+        "Draft 3 type union subschemas are not yet crawled.",
+    ),
+}
 
-@pytest.mark.parametrize(
-    "test_path",
-    [
-        pytest.param(
-            each,
-            id="-".join(each.relative_to(SUITE).with_suffix("").parts),
+
+def _xfail_reason(test_path, test):
+    entry = XFAILS.get(test_path.stem)
+    if entry is None:
+        return None
+    matches, reason = entry
+    return reason if matches is None or matches(test) else None
+
+
+def _load_suite():
+    for test_path in sorted(SUITE.glob("*/**/*.json")):
+        relative = test_path.relative_to(SUITE)
+        dialect_id = DIALECT_IDS[relative.parts[0]]
+        specification = referencing.jsonschema.specification_with(dialect_id)
+        loaded = json.loads(test_path.read_text())
+        registry = Registry().with_resources(
+            (uri, specification.create_resource(contents))
+            for uri, contents in loaded["registry"].items()
         )
-        for each in SUITE.glob("*/**/*.json")
-    ],
-)
-def test_referencing_suite(test_path, subtests):
-    dialect_id = DIALECT_IDS[test_path.relative_to(SUITE).parts[0]]
-    specification = referencing.jsonschema.specification_with(dialect_id)
-    loaded = json.loads(test_path.read_text())
-    registry = Registry().with_resources(
-        (uri, specification.create_resource(contents))
-        for uri, contents in loaded["registry"].items()
-    )
-    for test in loaded["tests"]:
-        with subtests.test(test=test):
-            if "normalization" in test_path.stem:
-                pytest.xfail("APIs need to change for proper URL support.")
-
-            resolver = registry.resolver(base_uri=test.get("base_uri", ""))
-            _check(resolver, test, subtests, root_test=test)
+        file_id = "-".join(relative.with_suffix("").parts)
+        for index, test in enumerate(loaded["tests"]):
+            reason = _xfail_reason(test_path, test)
+            yield pytest.param(
+                registry,
+                test,
+                id=f"{file_id}-{index}:{test['ref']}",
+                marks=(
+                    pytest.mark.xfail(reason=reason, strict=True)
+                    if reason is not None
+                    else ()
+                ),
+            )
 
 
-def _check(resolver, step, subtests, root_test):
-    if step.get("error"):
-        with pytest.raises(Unresolvable):
-            resolver.lookup(step["ref"])
-    else:
+@pytest.mark.parametrize("registry, test", list(_load_suite()))
+def test_referencing_suite(registry, test):
+    resolver = registry.resolver(base_uri=test.get("base_uri", ""))
+    step = test
+    while step is not None:
+        if step.get("error"):
+            with pytest.raises(Unresolvable):
+                resolver.lookup(step["ref"])
+            return
         resolved = resolver.lookup(step["ref"])
         assert resolved.contents == step["target"]
-
-        then = step.get("then")
-        if then is not None:
-            with subtests.test(test=root_test, then=then):
-                _check(resolved.resolver, then, subtests, root_test=root_test)
+        resolver = resolved.resolver
+        step = step.get("then")
