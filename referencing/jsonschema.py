@@ -108,7 +108,7 @@ def _legacy_anchor_in_dollar_id(
     specification: Specification[Schema],
     contents: Schema,
 ) -> Iterable[Anchor[Schema]]:
-    if isinstance(contents, bool):
+    if isinstance(contents, bool) or "$ref" in contents:
         return []
     id = contents.get("$id", "")
     if not id.startswith("#"):
@@ -125,6 +125,8 @@ def _legacy_anchor_in_id(
     specification: Specification[ObjectSchema],
     contents: ObjectSchema,
 ) -> Iterable[Anchor[ObjectSchema]]:
+    if "$ref" in contents:
+        return []
     id = contents.get("id", "")
     if not id.startswith("#"):
         return []
@@ -206,7 +208,7 @@ def _subresources_of_with_crazy_items_dependencies(
     """
 
     def subresources_of(contents: Schema) -> Iterable[ObjectSchema]:
-        if isinstance(contents, bool):
+        if isinstance(contents, bool) or "$ref" in contents:
             return
         for each in in_value:
             if each in contents:
@@ -245,6 +247,8 @@ def _subresources_of_with_crazy_aP_items_dependencies(
     """
 
     def subresources_of(contents: ObjectSchema) -> Iterable[ObjectSchema]:
+        if "$ref" in contents:
+            return
         for each in in_value:
             if each in contents:
                 yield contents[each]
@@ -285,6 +289,8 @@ _DRAFT3_SHARED_SUBRESOURCES = (
 
 
 def _subresources_of_draft3(contents: ObjectSchema) -> Iterable[ObjectSchema]:
+    if "$ref" in contents:
+        return
     yield from _DRAFT3_SHARED_SUBRESOURCES(contents)
 
     extends = contents.get("extends")

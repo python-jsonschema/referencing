@@ -55,13 +55,6 @@ XFAILS = {
         lambda test: test["ref"] == "http://example.com/a/b",
         "Canonical base URI is not yet propagated on lookup.",
     ),
-    "ignored-siblings": (
-        lambda test: (
-            test["ref"]
-            in {"#ignored-anchor", "http://example.com/ignored-sub"}
-        ),
-        "Legacy $ref siblings are not yet ignored when crawling.",
-    ),
     "keywords-dependencies-array": (
         None,
         "Mixed dependencies values are not yet crawled properly.",
