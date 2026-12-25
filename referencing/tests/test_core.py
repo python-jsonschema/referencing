@@ -687,6 +687,17 @@ class TestResource:
         resolver = Registry().resolver()
         assert resource.pointer("", resolver=resolver).contents == contents
 
+    def test_invalid_pointer_missing_leading_slash(self):
+        resource = Resource.opaque(contents={"foo": "baz"})
+        resolver = Registry().resolver()
+        with pytest.raises(exceptions.InvalidPointer) as e:
+            resource.pointer("foo", resolver=resolver)
+        assert e.value == exceptions.InvalidPointer(
+            ref="foo",
+            resource=resource,
+        )
+        assert str(e.value) == "'foo' is not a valid JSON Pointer"
+
     def test_opaque(self):
         contents = {"foo": "bar"}
         assert Resource.opaque(contents) == Resource(
@@ -761,6 +772,44 @@ class TestResolver:
             ref="/10",
             resource=resource,
         )
+
+    def test_lookup_invalid_array_index(self):
+        resource = Resource.opaque([1, 2, 4, 8])
+        resolver = Registry({"http://example.com/1": resource}).resolver()
+        with pytest.raises(exceptions.PointerToNowhere) as e:
+            resolver.lookup("http://example.com/1#/01")
+        assert e.value == exceptions.PointerToNowhere(
+            ref="/01",
+            resource=resource,
+        )
+
+    def test_lookup_pointer_into_primitive(self):
+        resource = Resource.opaque("hello")
+        resolver = Registry({"http://example.com/1": resource}).resolver()
+        with pytest.raises(exceptions.PointerToNowhere) as e:
+            resolver.lookup("http://example.com/1#/0")
+        assert e.value == exceptions.PointerToNowhere(
+            ref="/0",
+            resource=resource,
+        )
+
+    @pytest.mark.parametrize(
+        "pointer",
+        [
+            "/foo/invalid~2escape",
+            "/missing/invalid~2",
+        ],
+    )
+    def test_lookup_invalid_pointer_escape(self, pointer):
+        resource = Resource.opaque({"foo": {"invalid~2escape": "nope"}})
+        resolver = Registry({"http://example.com/1": resource}).resolver()
+        with pytest.raises(exceptions.InvalidPointer) as e:
+            resolver.lookup(f"http://example.com/1#{pointer}")
+        assert e.value == exceptions.InvalidPointer(
+            ref=pointer,
+            resource=resource,
+        )
+        assert str(e.value) == f"{pointer!r} is not a valid JSON Pointer"
 
     def test_lookup_pointer_to_empty_string(self):
         resolver = Registry().resolver_with_root(Resource.opaque({"": {}}))
@@ -1048,7 +1097,14 @@ class TestOpaqueSpecification:
 
 @pytest.mark.parametrize(
     "cls",
-    [Anchor, Registry, Resource, Specification, exceptions.PointerToNowhere],
+    [
+        Anchor,
+        Registry,
+        Resource,
+        Specification,
+        exceptions.InvalidPointer,
+        exceptions.PointerToNowhere,
+    ],
 )
 def test_nonsubclassable(cls):
     with pytest.raises(Exception, match="(?i)subclassing"):

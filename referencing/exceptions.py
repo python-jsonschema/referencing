@@ -131,6 +131,18 @@ class PointerToNowhere(Unresolvable):
 
 
 @frozen
+class InvalidPointer(Unresolvable):
+    """
+    A JSON Pointer which is syntactically invalid was dereferenced.
+    """
+
+    resource: Resource[Any]
+
+    def __str__(self) -> str:
+        return f"{self.ref!r} is not a valid JSON Pointer"
+
+
+@frozen
 class NoSuchAnchor(Unresolvable):
     """
     An anchor does not exist within a particular resource.

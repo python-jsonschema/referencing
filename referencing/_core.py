@@ -252,6 +252,10 @@ class Resource(Generic[D]):
 
         Raises:
 
+            `exceptions.InvalidPointer`
+
+                if the pointer is syntactically invalid
+
             `exceptions.PointerToNowhere`
 
                 if the pointer points to a location not present in the document
@@ -260,20 +264,38 @@ class Resource(Generic[D]):
         if not pointer:
             return Resolved(contents=self.contents, resolver=resolver)
 
+        if not pointer.startswith("/"):
+            raise exceptions.InvalidPointer(ref=pointer, resource=self)
+
+        unquoted = unquote(pointer[1:])
+        if "~" in unquoted and any(
+            not part.startswith(("0", "1")) for part in unquoted.split("~")[1:]
+        ):
+            raise exceptions.InvalidPointer(ref=pointer, resource=self)
+
         contents = self.contents
         segments: list[int | str] = []
-        for segment in unquote(pointer[1:]).split("/"):
-            if isinstance(contents, Sequence):
-                segment = int(segment)
+        for segment in unquoted.split("/"):
+            if isinstance(contents, Mapping):
+                key: int | str = segment.replace("~1", "/").replace("~0", "~")
+            elif (
+                isinstance(contents, Sequence)
+                and not isinstance(contents, str | bytes)
+                and segment.isascii()
+                and segment.isdigit()
+                and (len(segment) == 1 or segment[0] != "0")
+            ):
+                key = int(segment)
             else:
-                segment = segment.replace("~1", "/").replace("~0", "~")
+                raise exceptions.PointerToNowhere(ref=pointer, resource=self)
+
             try:
-                contents = contents[segment]  # type: ignore[reportUnknownArgumentType]
+                contents = contents[key]  # type: ignore[reportArgumentType, reportUnknownVariableType]
             except LookupError as lookup_error:
                 error = exceptions.PointerToNowhere(ref=pointer, resource=self)
                 raise error from lookup_error
 
-            segments.append(segment)
+            segments.append(key)
             last = resolver
             resolver = self._specification.maybe_in_subresource(
                 segments=segments,
@@ -661,6 +683,11 @@ class Resolver(Generic[D]):
                 if the reference is to a URI where a resource exists but
                 contains a plain name fragment which does not exist within
                 the resource
+
+            `exceptions.InvalidPointer`
+
+                if the reference is to a URI where a resource exists but
+                contains a syntactically invalid JSON pointer
 
             `exceptions.PointerToNowhere`
 

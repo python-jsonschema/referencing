@@ -20,6 +20,7 @@ thunks = (
     lambda: exceptions.NoSuchResource("urn:example:foo"),
     lambda: exceptions.NoInternalID(TRUE),
     lambda: exceptions.InvalidAnchor(resource=TRUE, anchor="foo", ref="a#b"),
+    lambda: exceptions.InvalidPointer(resource=TRUE, ref="/invalid~2"),
     lambda: exceptions.NoSuchAnchor(resource=TRUE, anchor="foo", ref="a#b"),
     lambda: exceptions.PointerToNowhere(resource=TRUE, ref="urn:example:foo"),
     lambda: exceptions.Unresolvable("urn:example:foo"),
