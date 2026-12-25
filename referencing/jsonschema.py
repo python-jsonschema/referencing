@@ -4,8 +4,10 @@ Referencing implementations for JSON Schema specs (historic & current).
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence, Set
-from typing import Any
+from collections.abc import Callable, Iterable, Sequence, Set
+from typing import Any, TypeVar
+
+from attrs import evolve
 
 from referencing import Anchor, Registry, Resource, Specification, exceptions
 from referencing._attrs import frozen
@@ -51,7 +53,7 @@ def _dollar_id(contents: Schema) -> URI | None:
 
 
 def _legacy_dollar_id(contents: Schema) -> URI | None:
-    if isinstance(contents, bool) or "$ref" in contents:
+    if isinstance(contents, bool):
         return
     id = contents.get("$id")
     if id is not None and not id.startswith("#"):
@@ -59,8 +61,6 @@ def _legacy_dollar_id(contents: Schema) -> URI | None:
 
 
 def _legacy_id(contents: ObjectSchema) -> URI | None:
-    if "$ref" in contents:
-        return
     id = contents.get("id")
     if id is not None and not id.startswith("#"):
         return id
@@ -108,7 +108,7 @@ def _legacy_anchor_in_dollar_id(
     specification: Specification[Schema],
     contents: Schema,
 ) -> Iterable[Anchor[Schema]]:
-    if isinstance(contents, bool) or "$ref" in contents:
+    if isinstance(contents, bool):
         return []
     id = contents.get("$id", "")
     if not id.startswith("#"):
@@ -125,8 +125,6 @@ def _legacy_anchor_in_id(
     specification: Specification[ObjectSchema],
     contents: ObjectSchema,
 ) -> Iterable[Anchor[ObjectSchema]]:
-    if "$ref" in contents:
-        return []
     id = contents.get("id", "")
     if not id.startswith("#"):
         return []
@@ -142,170 +140,46 @@ def _subresources_of(
     in_value: Set[str] = frozenset(),
     in_subvalues: Set[str] = frozenset(),
     in_subarray: Set[str] = frozenset(),
-):
+    in_value_or_array: Set[str] = frozenset(),
+    subschema: type[Any] | tuple[type[Any], ...] = (Mapping, bool),
+) -> Callable[[Any], Iterable[Any]]:
     """
     Create a callable returning JSON Schema specification-style subschemas.
 
     Relies on specifying the set of keywords containing subschemas in their
-    values, in a subobject's values, or in a subarray.
+    values, in a subobject's values, in a subarray, or in either a value or a
+    subarray.
     """
 
-    def subresources_of(contents: Schema) -> Iterable[ObjectSchema]:
+    def subresources_of(contents: Schema) -> Iterable[Any]:
         if isinstance(contents, bool):
             return
         for each in in_value:
             if each in contents:
-                yield contents[each]
+                value = contents[each]
+                if isinstance(value, subschema):
+                    yield value
         for each in in_subarray:
             if each in contents:
-                yield from contents[each]
+                value = contents[each]
+                if isinstance(value, Sequence) and not isinstance(value, str):
+                    for item in value:  # type: ignore[reportUnknownVariableType]
+                        if isinstance(item, subschema):
+                            yield item
         for each in in_subvalues:
             if each in contents:
-                yield from contents[each].values()
+                for value in contents[each].values():
+                    if isinstance(value, subschema):
+                        yield value
+        for each in in_value_or_array:
+            if each in contents:
+                value = contents[each]
+                if isinstance(value, Sequence):
+                    yield from value
+                else:
+                    yield value
 
     return subresources_of
-
-
-def _subresources_of_with_crazy_items(
-    in_value: Set[str] = frozenset(),
-    in_subvalues: Set[str] = frozenset(),
-    in_subarray: Set[str] = frozenset(),
-):
-    """
-    Specifically handle older drafts where there are some funky keywords.
-    """
-
-    def subresources_of(contents: Schema) -> Iterable[ObjectSchema]:
-        if isinstance(contents, bool):
-            return
-        for each in in_value:
-            if each in contents:
-                yield contents[each]
-        for each in in_subarray:
-            if each in contents:
-                yield from contents[each]
-        for each in in_subvalues:
-            if each in contents:
-                yield from contents[each].values()
-
-        items = contents.get("items")
-        if items is not None:
-            if isinstance(items, Sequence):
-                yield from items
-            else:
-                yield items
-
-    return subresources_of
-
-
-def _subresources_of_with_crazy_items_dependencies(
-    in_value: Set[str] = frozenset(),
-    in_subvalues: Set[str] = frozenset(),
-    in_subarray: Set[str] = frozenset(),
-):
-    """
-    Specifically handle older drafts where there are some funky keywords.
-    """
-
-    def subresources_of(contents: Schema) -> Iterable[ObjectSchema]:
-        if isinstance(contents, bool) or "$ref" in contents:
-            return
-        for each in in_value:
-            if each in contents:
-                yield contents[each]
-        for each in in_subarray:
-            if each in contents:
-                yield from contents[each]
-        for each in in_subvalues:
-            if each in contents:
-                yield from contents[each].values()
-
-        items = contents.get("items")
-        if items is not None:
-            if isinstance(items, Sequence):
-                yield from items
-            else:
-                yield items
-        dependencies = contents.get("dependencies")
-        if dependencies is not None:
-            values = iter(dependencies.values())
-            value = next(values, None)
-            if isinstance(value, Mapping):
-                yield value
-                yield from values
-
-    return subresources_of
-
-
-def _subresources_of_with_crazy_aP_items_dependencies(
-    in_value: Set[str] = frozenset(),
-    in_subvalues: Set[str] = frozenset(),
-    in_subarray: Set[str] = frozenset(),
-):
-    """
-    Specifically handle even older drafts where there are some funky keywords.
-    """
-
-    def subresources_of(contents: ObjectSchema) -> Iterable[ObjectSchema]:
-        if "$ref" in contents:
-            return
-        for each in in_value:
-            if each in contents:
-                yield contents[each]
-        for each in in_subarray:
-            if each in contents:
-                yield from contents[each]
-        for each in in_subvalues:
-            if each in contents:
-                yield from contents[each].values()
-
-        items = contents.get("items")
-        if items is not None:
-            if isinstance(items, Sequence):
-                yield from items
-            else:
-                yield items
-        dependencies = contents.get("dependencies")
-        if dependencies is not None:
-            values = iter(dependencies.values())
-            value = next(values, None)
-            if isinstance(value, Mapping):
-                yield value
-                yield from values
-
-        for each in "additionalItems", "additionalProperties":
-            value = contents.get(each)
-            if isinstance(value, Mapping):
-                yield value
-
-    return subresources_of
-
-
-_DRAFT3_SHARED_SUBRESOURCES = (
-    _subresources_of_with_crazy_aP_items_dependencies(
-        in_subvalues={"patternProperties", "properties"},
-    )
-)
-
-
-def _subresources_of_draft3(contents: ObjectSchema) -> Iterable[ObjectSchema]:
-    if "$ref" in contents:
-        return
-    yield from _DRAFT3_SHARED_SUBRESOURCES(contents)
-
-    extends = contents.get("extends")
-    if extends is not None:
-        if isinstance(extends, Sequence):
-            yield from extends
-        else:
-            yield extends
-
-    for each in "disallow", "type":
-        value = contents.get(each)
-        if isinstance(value, Sequence) and not isinstance(value, str):
-            for item in value:  # type: ignore[reportUnknownVariableType]
-                if isinstance(item, Mapping):
-                    yield item
 
 
 def _maybe_in_subresource(
@@ -342,131 +216,134 @@ def _maybe_in_subresource(
     return maybe_in_subresource
 
 
+_S = TypeVar("_S", bound=Schema)
+
+
+def _specification(
+    *,
+    name: str,
+    id_of: Callable[[_S], URI | None],
+    anchors_in: Callable[[Specification[_S], _S], Iterable[AnchorType[_S]]],
+    in_value: Set[str] = frozenset(),
+    in_subvalues: Set[str] = frozenset(),
+    in_subarray: Set[str] = frozenset(),
+    in_value_or_array: Set[str] = frozenset(),
+    subschema: type[Any] | tuple[type[Any], ...] = (Mapping, bool),
+) -> Specification[_S]:
+    return Specification(
+        name=name,
+        id_of=id_of,
+        anchors_in=anchors_in,
+        subresources_of=_subresources_of(
+            in_value=in_value,
+            in_subvalues=in_subvalues,
+            in_subarray=in_subarray,
+            in_value_or_array=in_value_or_array,
+            subschema=subschema,
+        ),
+        maybe_in_subresource=_maybe_in_subresource(
+            in_value=in_value,
+            in_subvalues=in_subvalues,
+            in_subarray=in_subarray,
+            in_value_or_array=in_value_or_array,
+        ),
+    )
+
+
+def _without_ref_siblings(
+    specification: Specification[_S],
+) -> Specification[_S]:
+    """
+    Wrap a specification so keywords alongside ``$ref`` are ignored.
+    """
+
+    def id_of(contents: _S) -> URI | None:
+        if not isinstance(contents, bool) and "$ref" in contents:
+            return None
+        return specification.id_of(contents)
+
+    def anchors_in(
+        spec: Specification[_S],
+        contents: _S,
+    ) -> Iterable[AnchorType[_S]]:
+        if not isinstance(contents, bool) and "$ref" in contents:
+            return ()
+        return specification._anchors_in(spec, contents)  # type: ignore[reportPrivateUsage]
+
+    def subresources_of(contents: _S) -> Iterable[_S]:
+        if not isinstance(contents, bool) and "$ref" in contents:
+            return ()
+        return specification.subresources_of(contents)
+
+    return evolve(
+        specification,
+        id_of=id_of,
+        anchors_in=anchors_in,
+        subresources_of=subresources_of,
+    )
+
+
 #: JSON Schema draft 2020-12
-DRAFT202012 = Specification(
+DRAFT202012 = _specification(
     name="draft2020-12",
     id_of=_dollar_id,
-    subresources_of=_subresources_of(
-        in_value={
-            "additionalProperties",
-            "contains",
-            "contentSchema",
-            "else",
-            "if",
-            "items",
-            "not",
-            "propertyNames",
-            "then",
-            "unevaluatedItems",
-            "unevaluatedProperties",
-        },
-        in_subarray={"allOf", "anyOf", "oneOf", "prefixItems"},
-        in_subvalues={
-            "$defs",
-            "definitions",
-            "dependentSchemas",
-            "patternProperties",
-            "properties",
-        },
-    ),
     anchors_in=_anchor,
-    maybe_in_subresource=_maybe_in_subresource(
-        in_value={
-            "additionalProperties",
-            "contains",
-            "contentSchema",
-            "else",
-            "if",
-            "items",
-            "not",
-            "propertyNames",
-            "then",
-            "unevaluatedItems",
-            "unevaluatedProperties",
-        },
-        in_subarray={"allOf", "anyOf", "oneOf", "prefixItems"},
-        in_subvalues={
-            "$defs",
-            "definitions",
-            "dependentSchemas",
-            "patternProperties",
-            "properties",
-        },
-    ),
+    in_value={
+        "additionalProperties",
+        "contains",
+        "contentSchema",
+        "else",
+        "if",
+        "items",
+        "not",
+        "propertyNames",
+        "then",
+        "unevaluatedItems",
+        "unevaluatedProperties",
+    },
+    in_subarray={"allOf", "anyOf", "oneOf", "prefixItems"},
+    in_subvalues={
+        "$defs",
+        "definitions",
+        "dependentSchemas",
+        "patternProperties",
+        "properties",
+    },
 )
 #: JSON Schema draft 2019-09
-DRAFT201909 = Specification(
+DRAFT201909 = _specification(
     name="draft2019-09",
     id_of=_dollar_id,
-    subresources_of=_subresources_of_with_crazy_items(
-        in_value={
-            "additionalItems",
-            "additionalProperties",
-            "contains",
-            "contentSchema",
-            "else",
-            "if",
-            "not",
-            "propertyNames",
-            "then",
-            "unevaluatedItems",
-            "unevaluatedProperties",
-        },
-        in_subarray={"allOf", "anyOf", "oneOf"},
-        in_subvalues={
-            "$defs",
-            "definitions",
-            "dependentSchemas",
-            "patternProperties",
-            "properties",
-        },
-    ),
     anchors_in=_anchor_2019,
-    maybe_in_subresource=_maybe_in_subresource(
-        in_value={
-            "additionalItems",
-            "additionalProperties",
-            "contains",
-            "contentSchema",
-            "else",
-            "if",
-            "not",
-            "propertyNames",
-            "then",
-            "unevaluatedItems",
-            "unevaluatedProperties",
-        },
-        in_subarray={"allOf", "anyOf", "oneOf"},
-        in_subvalues={
-            "$defs",
-            "definitions",
-            "dependentSchemas",
-            "patternProperties",
-            "properties",
-        },
-        in_value_or_array={"items"},
-    ),
+    in_value={
+        "additionalItems",
+        "additionalProperties",
+        "contains",
+        "contentSchema",
+        "else",
+        "if",
+        "not",
+        "propertyNames",
+        "then",
+        "unevaluatedItems",
+        "unevaluatedProperties",
+    },
+    in_subarray={"allOf", "anyOf", "oneOf"},
+    in_subvalues={
+        "$defs",
+        "definitions",
+        "dependentSchemas",
+        "patternProperties",
+        "properties",
+    },
+    in_value_or_array={"items"},
 )
 #: JSON Schema draft 7
-DRAFT7 = Specification(
-    name="draft-07",
-    id_of=_legacy_dollar_id,
-    subresources_of=_subresources_of_with_crazy_items_dependencies(
-        in_value={
-            "additionalItems",
-            "additionalProperties",
-            "contains",
-            "else",
-            "if",
-            "not",
-            "propertyNames",
-            "then",
-        },
-        in_subarray={"allOf", "anyOf", "oneOf"},
-        in_subvalues={"definitions", "patternProperties", "properties"},
-    ),
-    anchors_in=_legacy_anchor_in_dollar_id,
-    maybe_in_subresource=_maybe_in_subresource(
+DRAFT7 = _without_ref_siblings(
+    _specification(
+        name="draft-07",
+        id_of=_legacy_dollar_id,
+        anchors_in=_legacy_anchor_in_dollar_id,
         in_value={
             "additionalItems",
             "additionalProperties",
@@ -488,22 +365,11 @@ DRAFT7 = Specification(
     ),
 )
 #: JSON Schema draft 6
-DRAFT6 = Specification(
-    name="draft-06",
-    id_of=_legacy_dollar_id,
-    subresources_of=_subresources_of_with_crazy_items_dependencies(
-        in_value={
-            "additionalItems",
-            "additionalProperties",
-            "contains",
-            "not",
-            "propertyNames",
-        },
-        in_subarray={"allOf", "anyOf", "oneOf"},
-        in_subvalues={"definitions", "patternProperties", "properties"},
-    ),
-    anchors_in=_legacy_anchor_in_dollar_id,
-    maybe_in_subresource=_maybe_in_subresource(
+DRAFT6 = _without_ref_siblings(
+    _specification(
+        name="draft-06",
+        id_of=_legacy_dollar_id,
+        anchors_in=_legacy_anchor_in_dollar_id,
         in_value={
             "additionalItems",
             "additionalProperties",
@@ -522,16 +388,11 @@ DRAFT6 = Specification(
     ),
 )
 #: JSON Schema draft 4
-DRAFT4 = Specification(
-    name="draft-04",
-    id_of=_legacy_id,
-    subresources_of=_subresources_of_with_crazy_aP_items_dependencies(
-        in_value={"not"},
-        in_subarray={"allOf", "anyOf", "oneOf"},
-        in_subvalues={"definitions", "patternProperties", "properties"},
-    ),
-    anchors_in=_legacy_anchor_in_id,
-    maybe_in_subresource=_maybe_in_subresource(
+DRAFT4 = _without_ref_siblings(
+    _specification(
+        name="draft-04",
+        id_of=_legacy_id,
+        anchors_in=_legacy_anchor_in_id,
         in_value={"additionalItems", "additionalProperties", "not"},
         in_subarray={"allOf", "anyOf", "oneOf"},
         in_subvalues={
@@ -541,19 +402,20 @@ DRAFT4 = Specification(
             "properties",
         },
         in_value_or_array={"items"},
+        subschema=Mapping,
     ),
 )
 #: JSON Schema draft 3
-DRAFT3 = Specification(
-    name="draft-03",
-    id_of=_legacy_id,
-    subresources_of=_subresources_of_draft3,
-    anchors_in=_legacy_anchor_in_id,
-    maybe_in_subresource=_maybe_in_subresource(
+DRAFT3 = _without_ref_siblings(
+    _specification(
+        name="draft-03",
+        id_of=_legacy_id,
+        anchors_in=_legacy_anchor_in_id,
         in_value={"additionalItems", "additionalProperties"},
         in_subarray={"disallow", "type"},
         in_subvalues={"dependencies", "patternProperties", "properties"},
         in_value_or_array={"extends", "items"},
+        subschema=Mapping,
     ),
 )
 

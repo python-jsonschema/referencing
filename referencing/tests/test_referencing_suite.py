@@ -55,14 +55,6 @@ XFAILS = {
         lambda test: test["ref"] == "http://example.com/a/b",
         "Canonical base URI is not yet propagated on lookup.",
     ),
-    "keywords-dependencies-array": (
-        None,
-        "Mixed dependencies values are not yet crawled properly.",
-    ),
-    "keywords-dependencies-string": (
-        None,
-        "Mixed dependencies values are not yet crawled properly.",
-    ),
 }
 
 
