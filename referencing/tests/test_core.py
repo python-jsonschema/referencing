@@ -431,6 +431,41 @@ class TestRegistry:
         with pytest.raises(Exception, match="conflict.*retriev"):
             first.combine(second, third)
 
+    def test_combine_overrides_canonical_uri(self):
+        aliased = ID_AND_CHILDREN.create_resource(
+            {"ID": "http://example.org/dir/canonical"},
+        )
+        kept = ID_AND_CHILDREN.create_resource(
+            {"ID": "http://example.org/other/canonical"},
+        )
+        override = Resource.opaque({"override": True})
+        retrieval_sibling = Resource.opaque({"doc": "retrieval-sibling"})
+        kept_sibling = Resource.opaque({"doc": "kept-sibling"})
+
+        first = Registry().with_resources(
+            [
+                ("http://example.com/a", aliased),
+                ("http://example.com/b", kept),
+                ("http://example.com/sibling", retrieval_sibling),
+                ("http://example.org/other/sibling", kept_sibling),
+            ],
+        )
+        second = Registry().with_resource("http://example.com/a", override)
+        resolver = first.combine(second).resolver()
+
+        resolved_a = resolver.lookup("http://example.com/a")
+        assert resolved_a.contents == override.contents
+        assert (
+            resolved_a.resolver.lookup("sibling").contents
+            == retrieval_sibling.contents
+        )
+
+        resolved_b = resolver.lookup("http://example.com/b")
+        assert (
+            resolved_b.resolver.lookup("sibling").contents
+            == kept_sibling.contents
+        )
+
     def test_remove(self):
         one = Resource.opaque(contents={})
         two = ID_AND_CHILDREN.create_resource({"foo": "bar"})
@@ -840,6 +875,22 @@ class TestResolver:
         assert "'noSuchAnchor' does not exist" in str(e.value)
         assert e.value == exceptions.NoSuchAnchor(
             ref="urn:example",
+            resource=root,
+            anchor="noSuchAnchor",
+        )
+
+    def test_lookup_anchor_via_relative_root_id(self):
+        root = ID_AND_CHILDREN.create_resource(
+            {"ID": "sub/schema.json", "anchors": {"foo": 12}},
+        )
+        resolver = (
+            Registry().with_resource("http://example.com/a/b", root).resolver()
+        )
+        assert resolver.lookup("http://example.com/a/b#foo").contents == 12
+        with pytest.raises(exceptions.NoSuchAnchor) as e:
+            resolver.lookup("http://example.com/a/b#noSuchAnchor")
+        assert e.value == exceptions.NoSuchAnchor(
+            ref="http://example.com/a/b",
             resource=root,
             anchor="noSuchAnchor",
         )

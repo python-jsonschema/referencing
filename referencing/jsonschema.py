@@ -471,6 +471,7 @@ class DynamicAnchor:
         Resolve this anchor dynamically.
         """
         last = self.resource
+        last_uri: URI | None = None
         for uri, registry in resolver.dynamic_scope():
             try:
                 anchor = registry.anchor(uri, self.name).value
@@ -478,9 +479,12 @@ class DynamicAnchor:
                 continue
             if isinstance(anchor, DynamicAnchor):
                 last = anchor.resource
+                last_uri = uri
+        if last_uri is not None:
+            resolver = evolve(resolver, base_uri=last_uri)
         return _Resolved(
             contents=last.contents,
-            resolver=resolver.in_subresource(last),
+            resolver=resolver,
         )
 
 

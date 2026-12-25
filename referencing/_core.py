@@ -344,6 +344,10 @@ class Registry(Mapping[URI, Resource[D]]):
     _anchors: HashTrieMap[tuple[URI, str], AnchorType[D]] = HashTrieMap()
     _uncrawled: HashTrieSet[URI] = EMPTY_UNCRAWLED
     _retrieve: Retrieve[D] = field(default=_fail_to_retrieve, alias="retrieve")
+    _canonical_uris: HashTrieMap[URI, URI] = field(
+        default=HashTrieMap(),
+        kw_only=True,
+    )
 
     def __getitem__(self, uri: URI) -> Resource[D]:
         """
@@ -403,13 +407,20 @@ class Registry(Mapping[URI, Resource[D]]):
 
         resources = self._resources
         uncrawled = self._uncrawled
+        canonical_uris = self._canonical_uris
         for resource in new:
             id = resource.id()
             if id is None:
                 raise exceptions.NoInternalID(resource=resource)
             uncrawled = uncrawled.insert(id)
             resources = resources.insert(id, resource)
-        return evolve(self, resources=resources, uncrawled=uncrawled)
+            canonical_uris = canonical_uris.discard(id)
+        return evolve(
+            self,
+            resources=resources,
+            uncrawled=uncrawled,
+            canonical_uris=canonical_uris,
+        )
 
     def __repr__(self) -> str:
         size = len(self)
@@ -465,6 +476,7 @@ class Registry(Mapping[URI, Resource[D]]):
             self,
             resources=self._resources.remove(uri),
             uncrawled=self._uncrawled.discard(uri),
+            canonical_uris=self._canonical_uris.discard(uri),
             anchors=HashTrieMap(
                 (k, v) for k, v in self._anchors.items() if k[0] != uri
             ),
@@ -474,22 +486,18 @@ class Registry(Mapping[URI, Resource[D]]):
         """
         Retrieve a given anchor from a resource which must already be crawled.
         """
-        value = self._anchors.get((uri, name))
+        value = self._anchors.get((self._canonical_uris.get(uri, uri), name))
         if value is not None:
             return Retrieved(value=value, registry=self)
 
         registry = self.crawl()
-        value = registry._anchors.get((uri, name))
+        value = registry._anchors.get(
+            (registry._canonical_uris.get(uri, uri), name),
+        )
         if value is not None:
             return Retrieved(value=value, registry=registry)
 
-        resource = self[uri]
-        canonical_uri = resource.id()
-        if canonical_uri is not None:
-            value = registry._anchors.get((canonical_uri, name))
-            if value is not None:
-                return Retrieved(value=value, registry=registry)
-
+        resource = registry[uri]
         if "/" in name:
             raise exceptions.InvalidAnchor(
                 ref=uri,
@@ -510,6 +518,7 @@ class Registry(Mapping[URI, Resource[D]]):
         """
         resources = self._resources
         anchors = self._anchors
+        canonical_uris = self._canonical_uris
         uncrawled = [(uri, resources[uri]) for uri in self._uncrawled]
         while uncrawled:
             uri, resource = uncrawled.pop()
@@ -518,6 +527,7 @@ class Registry(Mapping[URI, Resource[D]]):
             if id is not None:
                 uri = urljoin(uri, id)
                 resources = resources.insert(uri, resource)
+                canonical_uris = canonical_uris.discard(uri)
             for each in resource.anchors():
                 anchors = anchors.insert((uri, each.name), each)
             uncrawled.extend((uri, each) for each in resource.subresources())
@@ -525,6 +535,7 @@ class Registry(Mapping[URI, Resource[D]]):
             self,
             resources=resources,
             anchors=anchors,
+            canonical_uris=canonical_uris,
             uncrawled=EMPTY_UNCRAWLED,
         )
 
@@ -543,13 +554,28 @@ class Registry(Mapping[URI, Resource[D]]):
         """
         resources = self._resources
         uncrawled = self._uncrawled
+        canonical_uris = self._canonical_uris
         for uri, resource in pairs:
             # Empty fragment URIs are equivalent to URIs without the fragment.
             # TODO: Is this true for non JSON Schema resources? Probably not.
             uri = uri.rstrip("#")
             uncrawled = uncrawled.insert(uri)
             resources = resources.insert(uri, resource)
-        return evolve(self, resources=resources, uncrawled=uncrawled)
+            id = resource.id()
+            if (
+                id is not None
+                and id != uri
+                and (canonical := urljoin(uri, id)) != uri
+            ):
+                canonical_uris = canonical_uris.insert(uri, canonical)
+            else:
+                canonical_uris = canonical_uris.discard(uri)
+        return evolve(
+            self,
+            resources=resources,
+            uncrawled=uncrawled,
+            canonical_uris=canonical_uris,
+        )
 
     def with_contents(
         self,
@@ -572,11 +598,16 @@ class Registry(Mapping[URI, Resource[D]]):
             return self
         resources = self._resources
         anchors = self._anchors
+        canonical_uris = self._canonical_uris
         uncrawled = self._uncrawled
         retrieve = self._retrieve
         for registry in registries:
             resources = resources.update(registry._resources)
             anchors = anchors.update(registry._anchors)
+            for uri in canonical_uris:
+                if uri in registry._resources:
+                    canonical_uris = canonical_uris.discard(uri)
+            canonical_uris = canonical_uris.update(registry._canonical_uris)
             uncrawled = uncrawled.update(registry._uncrawled)
 
             if registry._retrieve is not _fail_to_retrieve:
@@ -589,6 +620,7 @@ class Registry(Mapping[URI, Resource[D]]):
         return evolve(
             self,
             anchors=anchors,
+            canonical_uris=canonical_uris,
             resources=resources,
             uncrawled=uncrawled,
             retrieve=retrieve,
@@ -732,17 +764,24 @@ class Resolver(Generic[D]):
         """
         In specs with such a notion, return the URIs in the dynamic scope.
         """
+        canonical_uris = self._registry._canonical_uris  # type: ignore[reportPrivateUsage]
         for uri in self._previous:
-            yield uri, self._registry
+            yield canonical_uris.get(uri, uri), self._registry
 
-    def _evolve(self, base_uri: URI, **kwargs: Any):
+    def _evolve(self, registry: Registry[D], base_uri: URI):
         """
         Evolve, appending to the dynamic scope.
         """
+        base_uri = registry._canonical_uris.get(base_uri, base_uri)  # type: ignore[reportPrivateUsage]
         previous = self._previous
         if self._base_uri and (not previous or base_uri != self._base_uri):
             previous = previous.push_front(self._base_uri)
-        return evolve(self, base_uri=base_uri, previous=previous, **kwargs)
+        return evolve(
+            self,
+            registry=registry,
+            base_uri=base_uri,
+            previous=previous,
+        )
 
 
 @frozen

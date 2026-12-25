@@ -192,6 +192,30 @@ def test_lookup_trivial_dynamic_ref():
     assert resolved.contents == one.contents
 
 
+def test_lookup_dynamic_ref_with_relative_id():
+    root = referencing.jsonschema.DRAFT202012.create_resource(
+        {"$id": "sub/schema.json", "$dynamicAnchor": "foo"},
+    )
+    sibling = referencing.jsonschema.DRAFT202012.create_resource(
+        {"doc": "sibling"},
+    )
+    resolver = (
+        Registry()
+        .with_resources(
+            [
+                ("http://example.com/a/b", root),
+                ("http://example.com/a/sub/sibling.json", sibling),
+            ],
+        )
+        .resolver()
+    )
+    resolved = resolver.lookup("http://example.com/a/b#foo")
+    assert resolved.contents == root.contents
+    assert (
+        resolved.resolver.lookup("sibling.json").contents == sibling.contents
+    )
+
+
 def test_multiple_lookup_trivial_dynamic_ref():
     TRUE = referencing.jsonschema.DRAFT202012.create_resource(True)
     root = referencing.jsonschema.DRAFT202012.create_resource(
@@ -339,7 +363,7 @@ def test_multiple_lookup_recursive_ref_with_nonrecursive_ref():
     )
     two = referencing.jsonschema.DRAFT201909.create_resource(
         {
-            "$id": "http://example.com",
+            "$id": "http://example.com/foo/",
             "$recursiveAnchor": True,
             "$defs": {
                 "foo": {

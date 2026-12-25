@@ -47,14 +47,6 @@ XFAILS = {
         lambda test: test["ref"] == "http://example.com/a/./b/../g",
         "urllib.parse.urljoin does not remove dot segments on absolute URIs.",
     ),
-    "external-absolute-uri-with-different-id": (
-        lambda test: test["ref"] == "http://example.com/retrieval",
-        "Canonical base URI is not yet propagated on lookup.",
-    ),
-    "relative-root-id": (
-        lambda test: test["ref"] == "http://example.com/a/b",
-        "Canonical base URI is not yet propagated on lookup.",
-    ),
 }
 
 
