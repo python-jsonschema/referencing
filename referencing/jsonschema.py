@@ -277,6 +277,72 @@ def _subresources_of_with_crazy_aP_items_dependencies(
     return subresources_of
 
 
+_DRAFT3_SHARED_SUBRESOURCES = (
+    _subresources_of_with_crazy_aP_items_dependencies(
+        in_subvalues={"patternProperties", "properties"},
+    )
+)
+
+
+def _subresources_of_draft3(contents: ObjectSchema) -> Iterable[ObjectSchema]:
+    yield from _DRAFT3_SHARED_SUBRESOURCES(contents)
+
+    extends = contents.get("extends")
+    if extends is not None:
+        if isinstance(extends, Sequence):
+            yield from extends
+        else:
+            yield extends
+
+    for each in "disallow", "type":
+        value = contents.get(each)
+        if isinstance(value, Sequence) and not isinstance(value, str):
+            for item in value:  # type: ignore[reportUnknownVariableType]
+                if isinstance(item, Mapping):
+                    yield item
+
+
+_DRAFT3_IN_VALUE = frozenset({"additionalItems", "additionalProperties"})
+_DRAFT3_IN_VALUE_OR_ARRAY = frozenset({"extends", "items"})
+_DRAFT3_IN_CHILD = frozenset(
+    {
+        "dependencies",
+        "disallow",
+        "patternProperties",
+        "properties",
+        "type",
+    },
+)
+
+
+def _maybe_in_subresource_draft3(
+    segments: Sequence[int | str],
+    resolver: _Resolver[Any],
+    subresource: Resource[Any],
+) -> _Resolver[Any]:
+    if not isinstance(subresource.contents, Mapping):
+        return resolver
+
+    index = 0
+    while index < len(segments):
+        segment = segments[index]
+        if segment in _DRAFT3_IN_VALUE:
+            index += 1
+        elif segment in _DRAFT3_IN_VALUE_OR_ARRAY:
+            if index + 1 < len(segments) and isinstance(
+                segments[index + 1],
+                int,
+            ):
+                index += 2
+            else:
+                index += 1
+        elif segment in _DRAFT3_IN_CHILD and index + 1 < len(segments):
+            index += 2
+        else:
+            return resolver
+    return resolver.in_subresource(subresource)
+
+
 def _maybe_in_subresource(
     in_value: Set[str] = frozenset(),
     in_subvalues: Set[str] = frozenset(),
@@ -542,16 +608,9 @@ DRAFT4 = Specification(
 DRAFT3 = Specification(
     name="draft-03",
     id_of=_legacy_id,
-    subresources_of=_subresources_of_with_crazy_aP_items_dependencies(
-        in_subarray={"extends"},
-        in_subvalues={"definitions", "patternProperties", "properties"},
-    ),
+    subresources_of=_subresources_of_draft3,
     anchors_in=_legacy_anchor_in_id,
-    maybe_in_subresource=_maybe_in_subresource_crazy_items_dependencies(
-        in_value={"additionalItems", "additionalProperties"},
-        in_subarray={"extends"},
-        in_subvalues={"definitions", "patternProperties", "properties"},
-    ),
+    maybe_in_subresource=_maybe_in_subresource_draft3,
 )
 
 

@@ -70,22 +70,6 @@ XFAILS = {
         None,
         "Mixed dependencies values are not yet crawled properly.",
     ),
-    "bad-future-definitions": (
-        None,
-        "Draft 3 does not have a definitions keyword.",
-    ),
-    "keywords-disallow": (
-        None,
-        "Draft 3 disallow union subschemas are not yet crawled.",
-    ),
-    "keywords-extends-object": (
-        None,
-        "Draft 3 object-valued extends is not yet crawled.",
-    ),
-    "keywords-type": (
-        None,
-        "Draft 3 type union subschemas are not yet crawled.",
-    ),
 }
 
 
